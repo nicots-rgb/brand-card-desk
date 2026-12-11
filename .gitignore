@@ -1,0 +1,14 @@
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.env
+*.sec
+output/
+runs/
+gallery.html
+status.js
+LAST-STATUS.txt
+run.lock
+logs/
+.pytest_cache/

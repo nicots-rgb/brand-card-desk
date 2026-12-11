@@ -1,0 +1,43 @@
+{
+  "brand_name": "Orbit Labs",
+  "handle": "@orbit_dev",
+  "desk_title": "Orbit Labs - Brand Card Desk",
+  "domain_focus": "developer tools, local-first software, and systems engineering",
+  "output_dir": "output",
+  "timezone_offset_hours": 0,
+  "timezone_label": "UTC",
+  "cards_per_run": 5,
+  "trope_cooldown_days": 14,
+  "gallery": {
+    "accent_hex": "#F47A00",
+    "secondary_hex": "#8ECAE6",
+    "storage_key": "brand_card_desk_state",
+    "run_protocol_uri": ""
+  },
+  "logos": {
+    "light": "brand/logos/logo-light.png",
+    "dark": "brand/logos/logo-dark.png",
+    "accent": "brand/logos/logo-accent.png"
+  },
+  "logo_geometry_rules": [
+    "Single clean circular orbit ring with a small solid satellite dot at the top-right (roughly 2 o'clock).",
+    "Solid inner core circle centered inside the orbit ring."
+  ],
+  "mascot": {
+    "enabled": false,
+    "name": "",
+    "refs": [],
+    "anatomy_rules": []
+  },
+  "creative_compass": "brand/CREATIVE-COMPASS.md",
+  "optional_context": {
+    "recent_posts_json": "",
+    "holds_markdown": ""
+  },
+  "research_lenses": [
+    "Calendar & Anniversaries: check today's date for notable tech, open-source, developer-culture, or seasonal moments.",
+    "Live Industry & Builder Pulse: check what developers and builders in this domain are actually talking or joking about in the last 24 hours.",
+    "Internal Context & HOLDs: read any configured local notes or HOLD list so sensitive or paused topics are never touched.",
+    "Ecosystem Radar: check whether a key ecosystem project or partner shipped a notable public milestone in the last 24 to 48 hours."
+  ]
+}
