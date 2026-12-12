@@ -7,6 +7,7 @@ import datetime as dt
 import html as html_lib
 import json
 import pathlib
+import tempfile
 from typing import Any
 
 HERE = pathlib.Path(__file__).resolve().parent
@@ -20,7 +21,41 @@ def load_config(config_path: str | pathlib.Path) -> tuple[dict[str, Any], pathli
     return data, base
 
 
-def load_packs(desk: pathlib.Path) -> list[dict[str, Any]]:
+def validate_pack(pack: dict[str, Any], folder: pathlib.Path, count: int) -> None:
+    """Check the current run before replacing the gallery. Historical packs can vary."""
+    from PIL import Image
+
+    cards = pack.get("cards")
+    if pack.get("date") != folder.name or not isinstance(cards, list) or len(cards) != count or count < 1:
+        raise ValueError(f"{folder.name}: expected the current run ID and {count} cards")
+    ids = set()
+    images = {f"card-{i:02}.png" for i in range(1, count + 1)}
+    for i, card in enumerate(cards, 1):
+        key = card.get("id")
+        if not isinstance(key, str) or not key.strip() or key in ids:
+            raise ValueError(f"card {i}: missing or duplicate ID")
+        ids.add(key)
+        if not isinstance(card.get("title"), str) or not card["title"].strip():
+            raise ValueError(f"card {i}: missing title")
+        captions = card.get("captions")
+        if not isinstance(captions, list) or len(captions) != 3 or not all(
+            isinstance(c, dict) and isinstance(c.get("text"), str) and c["text"].strip()
+            for c in captions
+        ):
+            raise ValueError(f"card {i}: expected three nonempty captions")
+        name = card.get("image")
+        if name not in images:
+            raise ValueError(f"card {i}: missing, unexpected or duplicate image {name!r}")
+        images.remove(name)
+        path = folder / name
+        if path.resolve().parent != folder.resolve() or not path.is_file():
+            raise ValueError(f"card {i}: missing or out-of-run image {name}")
+        with Image.open(path, formats=["PNG"]) as image:
+            image.load()
+
+
+def load_packs(desk: pathlib.Path, require_run: str | None = None, count: int = 5) -> list[dict[str, Any]]:
+    found = False
     packs: list[dict[str, Any]] = []
     runs_dir = desk / "runs"
     if runs_dir.is_dir():
@@ -28,6 +63,9 @@ def load_packs(desk: pathlib.Path) -> list[dict[str, Any]]:
             try:
                 data = json.loads(pack_file.read_text(encoding="utf-8-sig"))
                 run_name = pack_file.parent.name
+                if run_name == require_run:
+                    validate_pack(data, pack_file.parent, count)
+                    found = True
                 for c in data.get("cards", []):
                     img_rel = c.get("image", "")
                     rel_path = f"runs/{run_name}/{img_rel}" if (img_rel and not img_rel.startswith("runs/")) else img_rel
@@ -37,7 +75,11 @@ def load_packs(desk: pathlib.Path) -> list[dict[str, Any]]:
                 data.setdefault("date", run_name)
                 packs.append(data)
             except Exception:
+                if pack_file.parent.name == require_run:
+                    raise
                 continue
+    if require_run is not None and not found:
+        raise ValueError(f"missing pack.json for {require_run}")
     return packs
 
 
@@ -394,7 +436,8 @@ render();
 """
 
 
-def build_gallery(config_path: str | pathlib.Path, desk_override: str | None = None) -> dict[str, Any]:
+def build_gallery(config_path: str | pathlib.Path, desk_override: str | None = None,
+                  *, require_run: str | None = None) -> dict[str, Any]:
     cfg, base_dir = load_config(config_path)
     out_rel = desk_override or cfg.get("output_dir") or "output"
     desk = pathlib.Path(out_rel)
@@ -402,7 +445,7 @@ def build_gallery(config_path: str | pathlib.Path, desk_override: str | None = N
         desk = (base_dir / desk).resolve()
     desk.mkdir(parents=True, exist_ok=True)
 
-    packs = load_packs(desk)
+    packs = load_packs(desk, require_run, int(cfg.get("cards_per_run", 5)))
     tz_hours = float(cfg.get("timezone_offset_hours", 0))
     tz_label = str(cfg.get("timezone_label") or "UTC")
     now = dt.datetime.now(dt.timezone(dt.timedelta(hours=tz_hours)))
@@ -433,8 +476,14 @@ def build_gallery(config_path: str | pathlib.Path, desk_override: str | None = N
         .replace("__RUN_URI_JSON__", json.dumps(run_uri))
     )
     out = desk / "gallery.html"
-    out.write_text(page, encoding="utf-8")
     total = sum(len(p.get("cards", [])) for p in packs)
+    if require_run is not None and not all(
+        f"runs/{require_run}/card-{i:02}.png" in page for i in range(1, int(cfg.get("cards_per_run", 5)) + 1)
+    ):
+        raise ValueError("gallery is missing images from this run")
+    with tempfile.NamedTemporaryFile(dir=desk, delete=False) as tmp:
+        tmp.write(page.encode("utf-8"))
+    pathlib.Path(tmp.name).replace(out)
     return {"ok": True, "gallery": str(out), "packs": len(packs), "total_cards": total}
 
 

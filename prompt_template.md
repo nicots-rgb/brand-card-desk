@@ -28,7 +28,7 @@ Run each configured lens quickly and record concrete findings for `research_summ
 - **{{TROPE_COOLDOWN_DAYS}}-day trope cooldown:** Never repeat a visual gag or industry cliché used in recent `runs/`.
 
 ### Step 4 - Render & Visually Inspect Every Single PNG
-- Render all {{CARDS_PER_RUN}} cards into `<RUN_DIR>/card-01.png` ... `<RUN_DIR>/card-0{{CARDS_PER_RUN}}.png` (pass prompts via `--prompt-file`).
+- Render all {{CARDS_PER_RUN}} cards into `<RUN_DIR>/card-01.png` ... `<RUN_DIR>/{{LAST_CARD}}` (pass prompts via `--prompt-file`).
 - **Open EVERY rendered PNG and inspect the actual pixels:**
   1. Instant 1-second cold scroll read (zero decoding homework)?
   2. **3D perspective & physical geometry** coherent?
@@ -69,4 +69,4 @@ Run each configured lens quickly and record concrete findings for `research_summ
   ]
 }
 ```
-- Then run `{{GALLERY_CMD}}` and print a concise final summary line.
+- Print a concise summary. The runner validates the current pack and rebuilds the gallery after you finish.

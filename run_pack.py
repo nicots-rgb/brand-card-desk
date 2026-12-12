@@ -103,9 +103,12 @@ def find_claude_exe(override: str | None = None) -> str:
 
 def choose_run_id(desk: pathlib.Path, now: dt.datetime) -> str:
     base = now.strftime("%Y-%m-%d")
-    if not (desk / "runs" / base / "pack.json").exists():
+    if not (desk / "runs" / base).exists():
         return base
-    return now.strftime("%Y-%m-%d-%H%M")
+    candidate = now.strftime("%Y-%m-%d-%H%M")
+    if (desk / "runs" / candidate).exists():
+        return now.strftime("%Y-%m-%d-%H%M%S-%f")
+    return candidate
 
 
 def resolve_path(base: pathlib.Path, val: str) -> pathlib.Path:
@@ -151,7 +154,6 @@ def compile_prompt(
 
     py = sys.executable
     render_cmd = f'"{py}" "{HERE / "render_card.py"}" --config "{config_path}"'
-    gallery_cmd = f'"{py}" "{HERE / "build_gallery.py"}" --config "{config_path}" --desk "{desk}"'
 
     replacements = {
         "{{DESK_TITLE}}": str(cfg.get("desk_title") or "Brand Card Desk"),
@@ -167,7 +169,7 @@ def compile_prompt(
         "{{LOGO_RULES}}": logo_md,
         "{{MASCOT_BLOCK}}": mascot_block,
         "{{RENDER_CMD}}": render_cmd,
-        "{{GALLERY_CMD}}": gallery_cmd,
+        "{{LAST_CARD}}": f"card-{int(cfg.get('cards_per_run', 5)):02}.png",
     }
     body = tpl
     for k, v in replacements.items():
@@ -197,6 +199,8 @@ def main() -> int:
     cfg_path = pathlib.Path(args.config).resolve()
     cfg, base_dir = load_config(cfg_path)
     desk = resolve_path(base_dir, args.desk or str(cfg.get("output_dir") or "output"))
+    if int(cfg.get("cards_per_run", 5)) < 1:
+        ap.error("cards_per_run must be positive")
     tz_hours = float(cfg.get("timezone_offset_hours", 0))
     tz_label = str(cfg.get("timezone_label") or "UTC")
     tz = dt.timezone(dt.timedelta(hours=tz_hours))
@@ -214,10 +218,16 @@ def main() -> int:
         print("Another run is already in progress; exiting.", file=sys.stderr)
         return 0
 
+    try:
+        return run_locked(args, cfg_path, base_dir, desk, tz, tz_label, now, run_id, run_dir, full_prompt)
+    finally:
+        release_lock(lock_file)
+
+
+def run_locked(args, cfg_path, base_dir, desk, tz, tz_label, now, run_id, run_dir, full_prompt) -> int:
     logs_dir = desk / "logs"
     status_js = desk / "status.js"
     last_status = desk / "LAST-STATUS.txt"
-    run_dir.mkdir(parents=True, exist_ok=True)
     logs_dir.mkdir(parents=True, exist_ok=True)
     log_file = logs_dir / f"run-{run_id}.log"
 
@@ -232,7 +242,10 @@ def main() -> int:
 
     ok = False
     err_msg = ""
+    stage = "setup"
     try:
+        run_dir.mkdir(parents=True, exist_ok=False)
+        stage = "generator"
         agent_exe = find_claude_exe(args.agent_exe)
         cmd = [agent_exe, "-p", "--permission-mode", "bypassPermissions", "--output-format", "json", full_prompt]
         proc = subprocess.run(
@@ -252,37 +265,37 @@ def main() -> int:
             f"--- STDOUT ---\n{proc.stdout or ''}\n--- STDERR ---\n{proc.stderr or ''}\n",
             encoding="utf-8",
         )
-        try:
-            data = json.loads(proc.stdout or "{}")
-            if data.get("is_error"):
-                err_msg = str(data.get("result") or "Agent reported is_error=true")[:300]
-        except ValueError:
-            if proc.returncode != 0:
-                err_msg = (proc.stderr or proc.stdout or f"exit {proc.returncode}").strip()[:300]
+        if proc.returncode:
+            raise RuntimeError(f"exit {proc.returncode} (see {log_file.name})")
+        data = json.loads(proc.stdout)
+        if not isinstance(data, dict) or data.get("is_error") is not False:
+            raise RuntimeError("missing success verdict or agent error")
 
-        pack_file = run_dir / "pack.json"
-        if not err_msg and pack_file.is_file():
-            pack = json.loads(pack_file.read_text(encoding="utf-8-sig"))
-            cards = pack.get("cards", [])
-            if cards:
-                ok = True
-                build_gallery(cfg_path, str(desk))
-                titles = " | ".join(c.get("title", "?") for c in cards)
-                last_status.write_text(
-                    f"Status: OK\nDate: {run_id}\nTrigger: {args.trigger}\n"
-                    f"Timestamp: {dt.datetime.now(tz).strftime(f'%Y-%m-%d %H:%M {tz_label}')}\n"
-                    f"Cards: {len(cards)}\nCost_USD: {pack.get('total_cost_usd', 0.0)}\n"
-                    f"Gallery: {desk / 'gallery.html'}\nLog: {log_file}\nTitles: {titles}\n",
-                    encoding="utf-8",
-                )
-            else:
-                err_msg = "pack.json written with 0 cards"
-        elif not err_msg:
-            err_msg = f"pack.json was not created in {run_dir} (see {log_file.name})"
-    except subprocess.TimeoutExpired:
-        err_msg = f"Timed out after {args.timeout}s"
+        stage = "pack"
+        pack = json.loads((run_dir / "pack.json").read_text(encoding="utf-8-sig"))
+        cards = pack["cards"]
+        stage = "pack validation / gallery"
+        result = build_gallery(cfg_path, str(desk), require_run=run_id)
+        gallery = desk / "gallery.html"
+        if result.get("ok") is not True or not gallery.is_file():
+            raise RuntimeError("gallery build did not confirm success")
+        page = gallery.read_text(encoding="utf-8")
+        if not all(f"runs/{run_id}/{card['image']}" in page for card in cards):
+            raise RuntimeError("gallery does not include the current run")
+        stage = "status"
+        titles = " | ".join(c.get("title", "?") for c in cards)
+        last_status.write_text(
+            f"Status: OK\nDate: {run_id}\nTrigger: {args.trigger}\n"
+            f"Timestamp: {dt.datetime.now(tz).strftime(f'%Y-%m-%d %H:%M {tz_label}')}\n"
+            f"Cards: {len(cards)}\nCost_USD: {pack.get('total_cost_usd', 0.0)}\n"
+            f"Gallery: {desk / 'gallery.html'}\nLog: {log_file}\nTitles: {titles}\n",
+            encoding="utf-8",
+        )
+        ok = True
     except Exception as e:
-        err_msg = str(e)[:300]
+        err_msg = f"{stage}: {e}".replace("\n", " ")[:300]
+        with log_file.open("a", encoding="utf-8") as log:
+            log.write(f"\nFAILED: {err_msg}\n")
     finally:
         finished = dt.datetime.now(tz)
         if not ok:
@@ -301,7 +314,6 @@ def main() -> int:
             "completed_at": finished.strftime(f"%Y-%m-%d %H:%M {tz_label}"),
             "completed_epoch": int(time.time()),
         })
-        release_lock(lock_file)
 
     return 0 if ok else 1
 

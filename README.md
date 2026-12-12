@@ -85,6 +85,12 @@ brand/brand.json + brand/CREATIVE-COMPASS.md + brand/logos/
 | `prompt_template.md` | Parameterized 4-lens research, engine routing, pixel-QA, and captioning prompt. |
 | `tests/test_pipeline.py` | Offline `unittest` suite (zero network calls or API spend). |
 
+## What counts as a successful run
+
+The runner checks the agent verdict, the current run ID, `cards_per_run` (default 5), distinct card IDs, titles, three nonempty caption options per card, and a readable PNG for every numbered image. Only then does it replace `gallery.html` and check that the new cards appear in it.
+
+A failed run returns a nonzero exit code. Check `LAST-STATUS.txt` and the run log for the failing stage. Partial runs stay on disk for inspection. A later attempt uses a fresh directory. Standalone gallery rebuilds can still read older packs of different sizes.
+
 ## Running Tests
 
 ```bash
